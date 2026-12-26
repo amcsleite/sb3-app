@@ -1,0 +1,323 @@
+import { group, id, rank, snapshot, infer } from "./board.mjs";
+const $ = (s) => document.querySelector(s);
+const main = $("main"),
+  nav = $("nav"),
+  modal = $("dialog"),
+  section = $("section");
+function read(k, f) {
+  try {
+    return JSON.parse(localStorage.getItem("sb3." + k)) ?? f;
+  } catch {
+    return f;
+  }
+}
+function save(k, v) {
+  try {
+    localStorage.setItem("sb3." + k, JSON.stringify(v));
+  } catch {}
+}
+const fallback = { id: "8503000", name: "Zürich HB" };
+let station = read("last", null),
+  memory = read("memory", []),
+  clock = read("clock", false);
+let entries = [],
+  rows = [],
+  updated = 0,
+  auto = true,
+  located = false,
+  sequence = 0,
+  gps = 0,
+  pages = 1,
+  pending = read("pending", null);
+const hh = (t) =>
+  new Date(t).toLocaleTimeString("en-GB", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+function add(parent, tag, text, action) {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (action) e.onclick = action;
+  parent.append(e);
+  return e;
+}
+function remember() {
+  memory = memory
+    .filter((m) => m.star || Date.now() - m.at < 365 * 86400000)
+    .slice(-2000);
+  save("memory", memory);
+}
+function toggle(r) {
+  const origin = id(station);
+  if (r.star)
+    memory = memory.filter(
+      (m) => !(m.star && m.origin === origin && m.key === r.key),
+    );
+  else
+    memory.push({
+      star: true,
+      origin,
+      key: r.key,
+      at: Date.now(),
+      target: id(r.rides[0].stops.at(-1)?.station),
+    });
+  remember();
+  main.scrollLeft = 0;
+  render();
+}
+function dialog(title) {
+  $("strong").textContent = title;
+  section.replaceChildren();
+  modal.showModal();
+}
+function details(r) {
+  dialog(r.line);
+  for (const x of r.rides)
+    add(
+      section,
+      "p",
+      hh(x.at) + " · " + x.to + (x.platform ? " · Pl. " + x.platform : ""),
+    );
+}
+function page() {
+  return Math.round(main.scrollLeft / main.clientWidth);
+}
+function indicator() {
+  const n = page();
+  $("nav span").textContent = n + 1 + " / " + pages;
+  $("#prev").disabled = n <= 0;
+  $("#next").disabled = n >= pages - 1;
+}
+main.onscroll = indicator;
+for (const [key, d] of [
+  ["prev", -1],
+  ["next", 1],
+])
+  $("#" + key).onclick = () =>
+    main.scrollBy({ left: d * main.clientWidth, behavior: "smooth" });
+function render() {
+  const now = Date.now(),
+    old = page();
+  $("#mode").textContent = clock ? "HH:MM" : "min";
+  main.className = clock ? "clock" : "";
+  rows = rank(group(entries, now), id(station), memory, now);
+  const h = Math.max(
+    50,
+    Math.ceil(parseFloat(getComputedStyle(main).fontSize) * 2.95),
+  );
+  main.style.setProperty("--h", h + "px");
+  nav.hidden = true;
+  nav.hidden = rows.length <= Math.floor(main.clientHeight / (h + 5));
+  const count = Math.max(1, Math.floor(main.clientHeight / (h + 5)));
+  pages = Math.max(1, Math.ceil(rows.length / count));
+  const fragment = document.createDocumentFragment();
+  let sheet;
+  rows.forEach((r, n) => {
+    if (n % count === 0) sheet = add(fragment, "article");
+    const row = add(sheet, "div");
+    row.className = "row";
+    const star = add(row, "button", r.star ? "★" : "☆", () => toggle(r));
+    star.className = "star";
+    star.setAttribute("aria-pressed", r.star);
+    star.setAttribute(
+      "aria-label",
+      "Favourite " +
+        r.line +
+        " via " +
+        (r.rides[0].stops[0]?.station.name || r.rides[0].to),
+    );
+    const info = add(row, "button", null, () => details(r));
+    info.className = "info";
+    add(info, "b", r.line);
+    const mixed = r.rides.some((x) => x.to !== r.rides[0].to);
+    add(info, "label", r.rides[0].to + (mixed ? " +" : ""));
+    const times = add(info, "span");
+    times.className = "times";
+    for (const x of r.rides.slice(0, 4)) {
+      const chip = add(
+        times,
+        "i",
+        clock ? hh(x.at) : Math.max(0, Math.floor((x.at - now) / 60000)),
+      );
+      chip.title = x.to;
+    }
+  });
+  main.replaceChildren(fragment);
+  for (const t of main.querySelectorAll(".times")) {
+    while (
+      t.children.length > 1 &&
+      t.previousElementSibling.clientWidth < main.clientWidth * 0.26
+    )
+      t.lastChild.remove();
+  }
+  main.scrollLeft = Math.min(old, pages - 1) * main.clientWidth;
+  indicator();
+}
+$("#mode").onclick = () => {
+  clock = !clock;
+  save("clock", clock);
+  render();
+};
+window.onresize = render;
+async function api(path, params) {
+  const res = await fetch(
+    "https://transport.opendata.ch/v1/" +
+      path +
+      "?" +
+      new URLSearchParams(params),
+    { signal: AbortSignal.timeout(15000) },
+  );
+  if (!res.ok) throw Error(res.status);
+  return res.json();
+}
+async function load(s) {
+  const req = ++sequence;
+  if (!station || id(s) !== id(station)) {
+    entries = [];
+    updated = 0;
+    main.scrollLeft = 0;
+    render();
+  }
+  station = { id: s.id, name: s.name };
+  $("#station").textContent = s.name;
+  if (!updated) $("#status").textContent = "Loading departures…";
+  try {
+    const data = await api("stationboard", { id: s.id, limit: 200 });
+    if (req !== sequence) return;
+    if (!Array.isArray(data.stationboard)) throw Error();
+    entries = data.stationboard;
+    updated = Date.now();
+    save("last", station);
+    render();
+    $("#status").textContent = rows.length
+      ? "Updated " + hh(updated)
+      : "No upcoming departures";
+  } catch {
+    if (req === sequence)
+      $("#status").textContent = updated
+        ? "Refresh failed · showing " + hh(updated)
+        : "No connection · retrying";
+  }
+}
+function locate() {
+  const token = ++gps;
+  const fail = () => {
+    if (token === gps && auto) {
+      located = false;
+      load(station || fallback);
+    }
+  };
+  if (!navigator.geolocation) return fail();
+  navigator.geolocation.getCurrentPosition(
+    async (pos) => {
+      try {
+        const { latitude: x, longitude: y, accuracy } = pos.coords;
+        const { stations } = await api("locations", { x, y });
+        if (!auto || gps !== token) return;
+        const near = stations.filter((s) => s.id);
+        if (!near.length) return fail();
+        located = accuracy <= 300 && near[0].distance <= 400;
+        // Count each station once per day, independent of refresh frequency.
+        if (
+          located &&
+          !memory.some(
+            (m) =>
+              m.visit &&
+              m.target === id(near[0]) &&
+              new Date(m.at).toDateString() === new Date().toDateString(),
+          )
+        ) {
+          memory.push({ visit: true, target: id(near[0]), at: Date.now() });
+          remember();
+        }
+        if (located && pending) {
+          const match = infer(
+            pending,
+            near.filter((s) => s.distance <= 350).map(id),
+            Date.now(),
+          );
+          if (match) {
+            memory.push(match);
+            remember();
+          }
+          pending = null;
+          save("pending", null);
+        }
+        load(near[0]);
+      } catch {
+        fail();
+      }
+    },
+    fail,
+    { timeout: 6500, enableHighAccuracy: true },
+  );
+}
+$("#station").onclick = () => {
+  dialog("Select station");
+  add(section, "button", "◎ Use current location", () => {
+    modal.close();
+    auto = true;
+    locate();
+  });
+  const input = add(section, "input");
+  input.placeholder = "Search Swiss station…";
+  input.focus();
+  const list = add(section, "div");
+  function results(stations) {
+    list.replaceChildren();
+    for (const s of stations.filter((s) => s.id))
+      add(list, "button", s.name, () => {
+        auto = false;
+        located = false;
+        gps++;
+        modal.close();
+        load(s);
+      });
+  }
+  const presets = [
+    fallback,
+    { id: "8501008", name: "Genève" },
+    { id: "8507000", name: "Bern" },
+    { id: "8500010", name: "Basel SBB" },
+    { id: "8501120", name: "Lausanne" },
+  ];
+  results(presets);
+  let timer;
+  input.oninput = () => {
+    clearTimeout(timer);
+    const query = input.value.trim();
+    if (!query) return results(presets);
+    timer = setTimeout(async () => {
+      try {
+        const data = await api("locations", { query, type: "station" });
+        if (input.value.trim() === query) {
+          results(data.stations);
+          if (!list.children.length) list.textContent = "No stations found";
+        }
+      } catch {
+        list.textContent = "Search unavailable";
+      }
+    }, 300);
+  };
+};
+function refresh() {
+  if (auto) locate();
+  else load(station);
+}
+function leave() {
+  if (auto && located && updated && Date.now() - updated < 90000) {
+    pending = snapshot(rows, id(station), Date.now());
+    save("pending", pending);
+  }
+}
+document.addEventListener("visibilitychange", () =>
+  document.hidden ? leave() : refresh(),
+);
+window.addEventListener("pagehide", leave);
+setInterval(() => {
+  if (!document.hidden) refresh();
+}, 20000);
+render();
+if (station) load(station);
+locate();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
