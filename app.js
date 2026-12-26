@@ -1,3 +1,4 @@
+import { observe } from "./dwell.mjs";
 import { group, id, rank, snapshot, infer } from "./board.mjs";
 const $ = (s) => document.querySelector(s);
 const main = $("main"),
@@ -24,6 +25,7 @@ let entries = [],
   rows = [],
   updated = 0,
   auto = true,
+  dwell = read("dwell", null),
   located = false,
   sequence = 0,
   gps = 0,
@@ -216,32 +218,39 @@ function locate() {
         if (!auto || gps !== token) return;
         const near = stations.filter((s) => s.id);
         if (!near.length) return fail();
-        located = accuracy <= 300 && near[0].distance <= 400;
-        // Count each station once per day, independent of refresh frequency.
-        if (
-          located &&
-          !memory.some(
-            (m) =>
-              m.visit &&
-              m.target === id(near[0]) &&
-              new Date(m.at).toDateString() === new Date().toDateString(),
-          )
-        ) {
-          memory.push({ visit: true, target: id(near[0]), at: Date.now() });
-          remember();
-        }
-        if (located && pending) {
-          const match = infer(
-            pending,
-            near.filter((s) => s.distance <= 350).map(id),
-            Date.now(),
-          );
-          if (match) {
-            memory.push(match);
-            remember();
+        const now = Date.now();
+        const nearby = near
+          .filter((s) => Number.isFinite(s.distance) && s.distance <= 200)
+          .map(id);
+        located = false;
+        if (accuracy <= 150) {
+          dwell = observe(dwell, nearby, now);
+          save("dwell", dwell);
+          if (dwell?.confirmed) {
+            located = dwell.stop === id(near[0]);
+            if (
+              !memory.some(
+                (m) =>
+                  m.visit &&
+                  m.target === dwell.stop &&
+                  new Date(m.at).toDateString() ===
+                    new Date(now).toDateString(),
+              )
+            ) {
+              memory.push({ visit: true, target: dwell.stop, at: now });
+              remember();
+            }
+            // Use the first sighting for timetable matching, before the wait.
+            if (pending && !nearby.includes(pending.origin)) {
+              const match = infer(pending, nearby, dwell.first);
+              if (match) {
+                memory.push(match);
+                remember();
+              }
+              pending = null;
+              save("pending", null);
+            }
           }
-          pending = null;
-          save("pending", null);
         }
         load(near[0]);
       } catch {
@@ -305,7 +314,15 @@ function refresh() {
   else load(station);
 }
 function leave() {
-  if (auto && located && updated && Date.now() - updated < 90000) {
+  if (
+    auto &&
+    located &&
+    dwell?.confirmed &&
+    dwell.stop === id(station) &&
+    Date.now() - dwell.last < 60000 &&
+    updated &&
+    Date.now() - updated < 90000
+  ) {
     pending = snapshot(rows, id(station), Date.now());
     save("pending", pending);
   }
