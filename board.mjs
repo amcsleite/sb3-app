@@ -2,16 +2,58 @@ const minute = 60000,
   day = 1440 * minute;
 export const id = (s) =>
   String(s?.id || s?.name || "").replace(/^0+(?=\d)/, "");
+export const grace = 90_000;
+// Ask for a short overlap even on the first load at a new station.
+export function feedStart(now) {
+  const parts = new Intl.DateTimeFormat("sv-SE", {
+    timeZone: "Europe/Zurich",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now - 3 * minute);
+  const {
+    year,
+    month,
+    day,
+    hour,
+    minute: mm,
+  } = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+  return year + "-" + month + "-" + day + " " + hour + ":" + mm;
+}
+const departure = (e) =>
+  Date.parse(e.stop?.prognosis?.departure || e.stop?.departure);
+const tripKey = (e) =>
+  JSON.stringify([
+    id(e.stop.station),
+    e.category,
+    e.number,
+    e.to,
+    e.stop.departure,
+  ]);
+// A refresh may omit an imminent trip. A new prediction replaces the old one.
+export function refreshEntries(previous, fresh, now) {
+  const seen = new Set(fresh.map(tripKey));
+  return fresh.concat(
+    previous.filter((e) => {
+      const at = departure(e);
+      return at > now - grace && at < now + minute && !seen.has(tripKey(e));
+    }),
+  );
+}
 export function group(entries, now) {
   const map = new Map();
   for (const [index, e] of entries.entries()) {
-    const at = Date.parse(e.stop?.prognosis?.departure || e.stop?.departure);
-    if (!(at > now - minute)) continue;
+    const at = departure(e);
+    if (!(at > now - grace)) continue;
     const stops = (e.passList || []).filter((p) => p.station);
     while (
       stops.length &&
       (id(stops[0].station) === id(e.stop.station) ||
-        (stops[0].station.name && stops[0].station.name === e.stop.station?.name))
+        (stops[0].station.name &&
+          stops[0].station.name === e.stop.station?.name))
     )
       stops.shift();
     const next = id(stops[0]?.station);
@@ -19,14 +61,12 @@ export function group(entries, now) {
     const line = [e.category, number].filter(Boolean).join(" ") || e.name;
     const key = JSON.stringify([number || line, next || "unknown-" + index]);
     if (!map.has(key)) map.set(key, { key, line, next, rides: [] });
-    map
-      .get(key)
-      .rides.push({
-        at,
-        to: e.to,
-        stops,
-        platform: e.stop.prognosis?.platform || e.stop.platform,
-      });
+    map.get(key).rides.push({
+      at,
+      to: e.to,
+      stops,
+      platform: e.stop.prognosis?.platform || e.stop.platform,
+    });
   }
   return [...map.values()].map((r) => ({
     ...r,
@@ -70,8 +110,13 @@ export function rank(rows, origin, memory, now) {
     r.score = Math.min(15, local) + Math.min(0.65, familiar * 0.065);
     if (r.score < 0.025) r.score = 0;
   }
+  // Explicit choices define the preferred group when present.
+  const hasStars = rows.some((r) => r.star);
+  const preferred = (r) => (hasStars ? r.star : r.score > 0);
   return rows.sort(
-    (a, b) => b.score - a.score || a.rides[0].at - b.rides[0].at,
+    (a, b) =>
+      Number(preferred(b)) - Number(preferred(a)) ||
+      a.rides[0].at - b.rides[0].at,
   );
 }
 // Save only departures a rider could catch shortly after leaving the board.

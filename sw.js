@@ -1,4 +1,4 @@
-const cacheName = "sb3-shell-2";
+const cacheName = "sb3-shell-3";
 self.oninstall = (e) =>
   e.waitUntil(
     caches
@@ -6,10 +6,10 @@ self.oninstall = (e) =>
       .then((c) =>
         c.addAll([
           "./",
-          "./style.css",
-          "./app.js?v=2",
+          "./style.css?v=3",
+          "./app.js?v=3",
           "./dwell.mjs",
-          "./board.mjs",
+          "./board.mjs?v=3",
           "./manifest.webmanifest",
           "./icon.svg",
         ]),

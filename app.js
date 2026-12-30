@@ -1,5 +1,14 @@
 import { observe } from "./dwell.mjs";
-import { group, id, rank, snapshot, infer } from "./board.mjs";
+import {
+  grace,
+  feedStart,
+  refreshEntries,
+  group,
+  id,
+  rank,
+  snapshot,
+  infer,
+} from "./board.mjs?v=3";
 const $ = (s) => document.querySelector(s);
 const main = $("main"),
   nav = $("nav"),
@@ -97,6 +106,28 @@ for (const [key, d] of [
 ])
   $("#" + key).onclick = () =>
     main.scrollBy({ left: d * main.clientWidth, behavior: "smooth" });
+// Measure once across the board so sparse rows reserve the same slots.
+function alignTimes() {
+  const groups = [...main.querySelectorAll(".times")];
+  const widths = [];
+  for (const t of groups)
+    Array.from(t.children).forEach((chip, i) => {
+      widths[i] = Math.max(
+        widths[i] || 0,
+        Math.ceil(chip.getBoundingClientRect().width),
+      );
+    });
+  while (
+    widths.length > 1 &&
+    widths.reduce((sum, w) => sum + w + 4, -4) > main.clientWidth * 0.5
+  )
+    widths.pop();
+  for (const t of groups) {
+    while (t.children.length > widths.length) t.lastChild.remove();
+    t.style.gridTemplateColumns = widths.map((w) => w + "px").join(" ");
+  }
+}
+let expiry;
 function render() {
   const now = Date.now(),
     old = page();
@@ -145,12 +176,11 @@ function render() {
     }
   });
   main.replaceChildren(fragment);
-  for (const t of main.querySelectorAll(".times")) {
-    while (
-      t.children.length > 1 &&
-      t.previousElementSibling.clientWidth < main.clientWidth * 0.26
-    )
-      t.lastChild.remove();
+  alignTimes();
+  clearTimeout(expiry);
+  if (rows.length) {
+    const end = Math.min(...rows.map((r) => r.rides[0].at)) + grace;
+    expiry = setTimeout(render, Math.max(1, end - Date.now()));
   }
   main.scrollLeft = Math.min(old, pages - 1) * main.clientWidth;
   indicator();
@@ -184,10 +214,14 @@ async function load(s) {
   $("#station").textContent = s.name;
   if (!updated) $("#status").textContent = "Loading departures…";
   try {
-    const data = await api("stationboard", { id: s.id, limit: 200 });
+    const data = await api("stationboard", {
+      id: s.id,
+      limit: 200,
+      datetime: feedStart(Date.now()),
+    });
     if (req !== sequence) return;
     if (!Array.isArray(data.stationboard)) throw Error();
-    entries = data.stationboard;
+    entries = refreshEntries(entries, data.stationboard, Date.now());
     updated = Date.now();
     save("last", station);
     render();
