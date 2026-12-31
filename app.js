@@ -173,6 +173,7 @@ function render() {
         clock ? hh(x.at) : Math.max(0, Math.floor((x.at - now) / 60000)),
       );
       chip.title = x.to;
+      chip.dataset.at = x.at;
     }
   });
   main.replaceChildren(fragment);
@@ -191,18 +192,45 @@ $("#mode").onclick = () => {
   render();
 };
 window.onresize = render;
-async function api(path, params) {
+// Tick only the visible numbers, without rebuilding the board or fetching.
+function countdown() {
+  if (document.hidden || clock) return;
+  const now = Date.now();
+  for (const chip of main.querySelectorAll("i[data-at]")) {
+    const value = String(
+      Math.max(0, Math.floor((Number(chip.dataset.at) - now) / 60000)),
+    );
+    if (chip.textContent !== value) chip.textContent = value;
+  }
+}
+async function api(path, params, signal = AbortSignal.timeout(6000)) {
   const res = await fetch(
     "https://transport.opendata.ch/v1/" +
       path +
       "?" +
       new URLSearchParams(params),
-    { signal: AbortSignal.timeout(15000) },
+    { signal, cache: "no-store" },
   );
   if (!res.ok) throw Error(res.status);
   return res.json();
 }
+const period = 15000;
+let boardTimer, activeRequest, locationTimer;
+// Schedule from the intended start, never from the end of network or rendering.
+function poll(s, due = performance.now()) {
+  clearTimeout(boardTimer);
+  if (document.hidden) return;
+  const now = performance.now();
+  const next = due + period * (1 + Math.floor(Math.max(0, now - due) / period));
+  boardTimer = setTimeout(() => poll(station, next), next - now);
+  load(s);
+}
 async function load(s) {
+  activeRequest?.abort();
+  const controller = new AbortController();
+  activeRequest = controller;
+  // Leave three seconds for processing before the next scheduled fetch.
+  const deadline = setTimeout(() => controller.abort(), 12000);
   const req = ++sequence;
   if (!station || id(s) !== id(station)) {
     entries = [];
@@ -214,11 +242,15 @@ async function load(s) {
   $("#station").textContent = s.name;
   if (!updated) $("#status").textContent = "Loading departures…";
   try {
-    const data = await api("stationboard", {
-      id: s.id,
-      limit: 200,
-      datetime: feedStart(Date.now()),
-    });
+    const data = await api(
+      "stationboard",
+      {
+        id: s.id,
+        limit: 200,
+        datetime: feedStart(Date.now()),
+      },
+      controller.signal,
+    );
     if (req !== sequence) return;
     if (!Array.isArray(data.stationboard)) throw Error();
     entries = refreshEntries(entries, data.stationboard, Date.now());
@@ -226,13 +258,17 @@ async function load(s) {
     save("last", station);
     render();
     $("#status").textContent = rows.length
-      ? "Updated " + hh(updated)
+      ? "Updated " + new Date(updated).toLocaleTimeString("en-GB")
       : "No upcoming departures";
   } catch {
     if (req === sequence)
       $("#status").textContent = updated
-        ? "Refresh failed · showing " + hh(updated)
+        ? "Refresh failed · showing " +
+          new Date(updated).toLocaleTimeString("en-GB")
         : "No connection · retrying";
+  } finally {
+    clearTimeout(deadline);
+    if (activeRequest === controller) activeRequest = null;
   }
 }
 function locate() {
@@ -240,7 +276,7 @@ function locate() {
   const fail = () => {
     if (token === gps && auto) {
       located = false;
-      load(station || fallback);
+      if (!station) poll(fallback);
     }
   };
   if (!navigator.geolocation) return fail();
@@ -286,7 +322,7 @@ function locate() {
             }
           }
         }
-        load(near[0]);
+        if (!station || id(near[0]) !== id(station)) poll(near[0]);
       } catch {
         fail();
       }
@@ -314,7 +350,7 @@ $("#station").onclick = () => {
         located = false;
         gps++;
         modal.close();
-        load(s);
+        poll(s);
       });
   }
   const presets = [
@@ -343,11 +379,22 @@ $("#station").onclick = () => {
     }, 300);
   };
 };
-function refresh() {
+function resume() {
+  if (document.hidden) return;
+  countdown();
+  if (station) poll(station);
   if (auto) locate();
-  else load(station);
+  clearInterval(locationTimer);
+  locationTimer = setInterval(() => {
+    if (auto) locate();
+  }, period);
 }
 function leave() {
+  clearTimeout(boardTimer);
+  clearInterval(locationTimer);
+  gps++;
+  sequence++;
+  activeRequest?.abort();
   if (
     auto &&
     located &&
@@ -362,13 +409,10 @@ function leave() {
   }
 }
 document.addEventListener("visibilitychange", () =>
-  document.hidden ? leave() : refresh(),
+  document.hidden ? leave() : resume(),
 );
 window.addEventListener("pagehide", leave);
-setInterval(() => {
-  if (!document.hidden) refresh();
-}, 20000);
+setInterval(countdown, 1000);
 render();
-if (station) load(station);
-locate();
+resume();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js");
