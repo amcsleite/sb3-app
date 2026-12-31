@@ -60,7 +60,13 @@ export function group(entries, now) {
     const number = String(e.number || "").trim();
     const line = [e.category, number].filter(Boolean).join(" ") || e.name;
     const key = JSON.stringify([number || line, next || "unknown-" + index]);
-    if (!map.has(key)) map.set(key, { key, line, next, rides: [] });
+    const route =
+      e.operator && e.category && number
+        ? JSON.stringify([e.operator, e.category, number])
+        : null;
+    if (!map.has(key)) map.set(key, { key, line, next, route, rides: [] });
+    // Don't transfer preferences across networks from an ambiguous grouped row.
+    if (map.get(key).route !== route) map.get(key).route = null;
     map.get(key).rides.push({
       at,
       to: e.to,
@@ -82,8 +88,38 @@ function context(a, b) {
     (weekend(a) === weekend(b) ? 1 : 0.65)
   );
 }
+// Older records only identify the boarding stop, line and next stop.
+export function upgradeRoutes(rows, origin, memory) {
+  const routes = new Map(
+    rows.filter((r) => r.next && r.route).map((r) => [r.key, r.route]),
+  );
+  let changed = false;
+  for (const m of memory) {
+    if (m.origin === origin && !m.route && routes.has(m.key)) {
+      m.route = routes.get(m.key);
+      changed = true;
+    }
+  }
+  return changed;
+}
 export function rank(rows, origin, memory, now) {
   const date = new Date(now);
+  const localChoices = [],
+    routes = new Set(),
+    destinations = new Map();
+  // Index travel history once per board instead of scanning it for each row.
+  for (const m of memory) {
+    const age = (now - m.at) / day;
+    if (m.origin === origin) localChoices.push(m);
+    if (m.route && (m.star || Math.exp(-age / 200) * 0.065 >= 0.025))
+      routes.add(m.route);
+    if (m.target && (!m.visit || age >= 1)) {
+      destinations.set(
+        m.target,
+        (destinations.get(m.target) || 0) + Math.exp(-age / 200),
+      );
+    }
+  }
   for (const r of rows) {
     const targets = new Set(
       r.rides.flatMap((x) => x.stops.map((p) => id(p.station))),
@@ -91,13 +127,12 @@ export function rank(rows, origin, memory, now) {
     let local = 0,
       familiar = 0;
     r.star = false;
-    for (const m of memory) {
+    for (const m of localChoices) {
       const age = (now - m.at) / day;
-      const same = m.origin === origin;
-      const direct = same && m.key === r.key;
+      const direct = m.key === r.key;
       const reaches = m.target && targets.has(m.target);
       if (m.star && direct) r.star = true;
-      if (same && (direct || reaches)) {
+      if (direct || reaches) {
         const weight = context(date, new Date(m.at));
         local +=
           (m.star ? 12 : 1) *
@@ -105,18 +140,21 @@ export function rank(rows, origin, memory, now) {
           (direct ? 1 : 0.85) *
           Math.exp(-age / (m.star ? 365 : 16));
       }
-      if (reaches && (!m.visit || age >= 1)) familiar += Math.exp(-age / 200);
     }
+    for (const target of targets) familiar += destinations.get(target) || 0;
     r.score = Math.min(15, local) + Math.min(0.65, familiar * 0.065);
     if (r.score < 0.025) r.score = 0;
   }
   // Explicit choices define the preferred group when present.
   const hasStars = rows.some((r) => r.star);
-  const preferred = (r) => (hasStars ? r.star : r.score > 0);
+  // Respect local ordering wherever the user has established preferences.
+  function preferred(r) {
+    if (hasStars) return Number(r.star);
+    if (localChoices.length) return Number(r.score > 0);
+    return (r.score > 0 ? 2 : 0) + Number(routes.has(r.route));
+  }
   return rows.sort(
-    (a, b) =>
-      Number(preferred(b)) - Number(preferred(a)) ||
-      a.rides[0].at - b.rides[0].at,
+    (a, b) => preferred(b) - preferred(a) || a.rides[0].at - b.rides[0].at,
   );
 }
 // Save only departures a rider could catch shortly after leaving the board.
@@ -127,6 +165,7 @@ export function snapshot(rows, origin, at) {
       if (ride.at < at - minute || ride.at > at + 15 * minute) continue;
       trips.push({
         key: r.key,
+        route: r.route,
         stops: ride.stops.map((p) => [
           id(p.station),
           Date.parse(p.prognosis?.arrival || p.arrival || p.departure),
@@ -152,9 +191,9 @@ export function infer(last, near, now) {
         now >= arrival - 2 * minute &&
         now <= arrival + 12 * minute
       )
-        matches.set(trip.key, target);
+        matches.set(trip.key, { target, route: trip.route });
     }
   if (matches.size !== 1) return;
-  const [[key, target]] = matches;
-  return { origin: last.origin, at: last.at, key, target };
+  const [[key, { target, route }]] = matches;
+  return { origin: last.origin, at: last.at, key, target, route };
 }

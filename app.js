@@ -2,13 +2,14 @@ import { observe } from "./dwell.mjs";
 import {
   grace,
   feedStart,
+  upgradeRoutes,
   refreshEntries,
   group,
   id,
   rank,
   snapshot,
   infer,
-} from "./board.mjs?v=3";
+} from "./board.mjs?v=5";
 const $ = (s) => document.querySelector(s);
 const main = $("main"),
   nav = $("nav"),
@@ -69,6 +70,7 @@ function toggle(r) {
       star: true,
       origin,
       key: r.key,
+      route: r.route,
       at: Date.now(),
       target: id(r.rides[0].stops.at(-1)?.station),
     });
@@ -133,7 +135,9 @@ function render() {
     old = page();
   $("#mode").textContent = clock ? "HH:MM" : "min";
   main.className = clock ? "clock" : "";
-  rows = rank(group(entries, now), id(station), memory, now);
+  const grouped = group(entries, now);
+  if (upgradeRoutes(grouped, id(station), memory)) save("memory", memory);
+  rows = rank(grouped, id(station), memory, now);
   const h = Math.max(
     50,
     Math.ceil(parseFloat(getComputedStyle(main).fontSize) * 2.95),

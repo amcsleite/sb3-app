@@ -24,6 +24,7 @@ input {
   touch-action: manipulation;
 }
 header {
+  position: relative;
   background: #004f9f;
   color: white;
   text-align: center;
@@ -194,4 +195,13 @@ section > * {
 section button:first-child {
   color: #004f9f;
   font-weight: bold;
+}
+.version {
+  position: absolute;
+  left: 8px;
+  bottom: 6px;
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.8;
+  pointer-events: none;
 }
