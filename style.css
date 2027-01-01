@@ -128,8 +128,8 @@ label {
 }
 i {
   font: 750 0.95em/1.85 system-ui;
-  background: #004f9f;
-  color: white;
+  background: #ff4b16;
+  color: #160900;
   border-radius: 4px;
   min-width: 1.75em;
   padding: 0 0.18em;
@@ -139,16 +139,16 @@ i:first-child {
   font-size: 1.09em;
 }
 i:nth-child(2) {
-  background: #ffd569;
+  background: #ffe044;
   color: #241e0d;
 }
 i:nth-child(3) {
-  background: #b3e6dc;
+  background: #57d481;
   color: #073c3e;
 }
 i:nth-child(4) {
-  background: #dddafa;
-  color: #29255b;
+  background: #93d9ff;
+  color: #092b48;
 }
 .clock i {
   font-size: 0.83em;
@@ -204,4 +204,158 @@ section button:first-child {
   line-height: 1;
   opacity: 0.8;
   pointer-events: none;
+}
+
+/* Line backgrounds from https://www.tpg.ch/fr/lignes */
+b[data-tpg] {
+  border-radius: 4px;
+  padding: 0.22em 0.3em;
+  text-align: center;
+}
+b[data-tpg="12"] {
+  background: #f5a300;
+  color: #000;
+}
+b[data-tpg="14"],
+b[data-tpg="1"],
+b[data-tpg="22"] {
+  background: #5a1e82;
+  color: #fff;
+}
+b[data-tpg="15"],
+b[data-tpg="8"] {
+  background: #84471c;
+  color: #fff;
+}
+b[data-tpg="17"],
+b[data-tpg="5"] {
+  background: #00ace7;
+  color: #000;
+}
+b[data-tpg="18"],
+b[data-tpg="3"],
+b[data-tpg="23"] {
+  background: #b82f89;
+  color: #fff;
+}
+b[data-tpg="2"] {
+  background: #d2db4a;
+  color: #000;
+}
+b[data-tpg="6"],
+b[data-tpg="N"] {
+  background: #008cbe;
+  color: #000;
+}
+b[data-tpg="7"],
+b[data-tpg="20"],
+b[data-tpg="M"] {
+  background: #00a828;
+  color: #000;
+}
+b[data-tpg="10"] {
+  background: #006e3d;
+  color: #fff;
+}
+b[data-tpg="19"],
+b[data-tpg="25"] {
+  background: #a05909;
+  color: #fff;
+}
+b[data-tpg="9"] {
+  background: #e2001d;
+  color: #fff;
+}
+b[data-tpg="11"],
+b[data-tpg="28"] {
+  background: #82419e;
+  color: #fff;
+}
+b[data-tpg="21"] {
+  background: #78003c;
+  color: #fff;
+}
+b[data-tpg="30"],
+b[data-tpg="31"],
+b[data-tpg="33"],
+b[data-tpg="39"],
+b[data-tpg="41"],
+b[data-tpg="42"],
+b[data-tpg="44"],
+b[data-tpg="46"],
+b[data-tpg="47"],
+b[data-tpg="50"],
+b[data-tpg="51"],
+b[data-tpg="58"],
+b[data-tpg="70"],
+b[data-tpg="272"] {
+  background: #00b0a4;
+  color: #000;
+}
+b[data-tpg="32"],
+b[data-tpg="34"],
+b[data-tpg="35"],
+b[data-tpg="40"],
+b[data-tpg="43"],
+b[data-tpg="45"],
+b[data-tpg="48"],
+b[data-tpg="52"],
+b[data-tpg="53"],
+b[data-tpg="54"],
+b[data-tpg="57"],
+b[data-tpg="72"],
+b[data-tpg="74"],
+b[data-tpg="92"] {
+  background: #89cbbe;
+  color: #000;
+}
+b[data-tpg="36"],
+b[data-tpg="37"],
+b[data-tpg="38"],
+b[data-tpg="55"],
+b[data-tpg="59"],
+b[data-tpg="71"],
+b[data-tpg="73"],
+b[data-tpg="75"],
+b[data-tpg="76"],
+b[data-tpg="78"],
+b[data-tpg="91"] {
+  background: #005f61;
+  color: #fff;
+}
+b[data-tpg="60"],
+b[data-tpg="62"],
+b[data-tpg="64"],
+b[data-tpg="68"],
+b[data-tpg="82"],
+b[data-tpg="83"],
+b[data-tpg="274"] {
+  background: #ec619f;
+  color: #000;
+}
+b[data-tpg="61"],
+b[data-tpg="66"],
+b[data-tpg="67"],
+b[data-tpg="69"],
+b[data-tpg="80"],
+b[data-tpg="84"] {
+  background: #f5b5d2;
+  color: #000;
+}
+b[data-tpg="130"],
+b[data-tpg="135"],
+b[data-tpg="C1"],
+b[data-tpg="C3"],
+b[data-tpg="C4"],
+b[data-tpg="C5"],
+b[data-tpg="C6"],
+b[data-tpg="C7"],
+b[data-tpg="C8"],
+b[data-tpg="C9"] {
+  background: #000000;
+  color: #fff;
+}
+b[data-tpg="271"] {
+  background: #ffdc00;
+  color: #000;
 }

@@ -165,7 +165,12 @@ function render() {
     );
     const info = add(row, "button", null, () => details(r));
     info.className = "info";
-    add(info, "b", r.line);
+    const badge = add(info, "b", r.line);
+    if (r.route) {
+      const [operator, mode, number] = JSON.parse(r.route);
+      if (operator === "TPG" && (mode === "B" || mode === "T"))
+        badge.dataset.tpg = number;
+    }
     const mixed = r.rides.some((x) => x.to !== r.rides[0].to);
     add(info, "label", r.rides[0].to + (mixed ? " +" : ""));
     const times = add(info, "span");
