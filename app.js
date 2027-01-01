@@ -202,7 +202,7 @@ function render() {
     if (n % count === 0) sheet = add(fragment, "article");
     const row = add(sheet, "div");
     row.className = r.rides[0].train ? "row train" : "row";
-    const star = add(row, "button", r.star ? "★" : "☆", () => toggle(r));
+    const star = add(row, "button", null, () => toggle(r));
     star.className = "star";
     star.setAttribute("aria-pressed", r.star);
     star.setAttribute(

@@ -81,13 +81,22 @@ article {
   box-shadow: 0 1px 2px #1232;
 }
 .star {
-  color: #63758a;
-  font-size: 1.28em;
-  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 26px;
+  padding: 0;
   height: 100%;
 }
-.star[aria-pressed="true"] {
-  color: #b96400;
+.star::before {
+  content: "";
+  width: 3px;
+  height: 48%;
+  border-radius: 2px;
+  background: #c4ccd5;
+}
+.star[aria-pressed="true"]::before {
+  height: 80%;
+  background: #ca6800;
 }
 .info {
   display: flex;
