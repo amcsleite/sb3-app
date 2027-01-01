@@ -104,7 +104,13 @@ export function group(entries, now) {
           stops[0].station.name === e.stop.station?.name))
     )
       stops.shift();
-    const next = id(stops[0]?.station);
+    // Both platforms can serve the same vehicle. The earlier platform's
+    // board may end hours before the later one's, or expire mid-transfer.
+    const origin = shared(id(e.stop.station));
+    const immediate = id(stops[0]?.station);
+    const next =
+      id(stops.find((p) => shared(id(p.station)) !== origin)?.station) ||
+      immediate;
     const number = String(e.number || "").trim();
     const line = [e.category, number].filter(Boolean).join(" ") || e.name;
     const key = JSON.stringify([number || line, next || "unknown-" + index]);
@@ -112,7 +118,17 @@ export function group(entries, now) {
       e.operator && e.category && number
         ? JSON.stringify([e.operator, e.category, number])
         : null;
-    if (!map.has(key)) map.set(key, { key, line, next, route, rides: [] });
+    if (!map.has(key))
+      map.set(key, {
+        key,
+        line,
+        next,
+        route,
+        rides: [],
+        legacyKeys: new Set(),
+      });
+    if (immediate && immediate !== next)
+      map.get(key).legacyKeys.add(JSON.stringify([number || line, immediate]));
     // Don't transfer preferences across networks from an ambiguous grouped row.
     if (map.get(key).route !== route) map.get(key).route = null;
     map.get(key).rides.push({
@@ -145,8 +161,22 @@ export function upgradeRoutes(rows, origin, memory) {
   const routes = new Map(
     rows.filter((r) => r.next && r.route).map((r) => [r.key, r.route]),
   );
+  // Carry old stars across only when the internal stop identifies one direction.
+  const aliases = new Map();
+  for (const row of rows)
+    for (const old of row.legacyKeys || []) {
+      aliases.set(old, aliases.has(old) ? null : row.key);
+    }
   let changed = false;
   for (const m of memory) {
+    if (
+      m.origin === origin &&
+      aliases.get(m.key) &&
+      !rows.some((r) => r.key === m.key)
+    ) {
+      m.key = aliases.get(m.key);
+      changed = true;
+    }
     if (m.origin === origin && !m.route && routes.has(m.key)) {
       m.route = routes.get(m.key);
       changed = true;

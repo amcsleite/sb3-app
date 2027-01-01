@@ -17,7 +17,7 @@ import {
   rank,
   snapshot,
   infer,
-} from "./board.mjs?v=7";
+} from "./board.mjs?v=8";
 const $ = (s) => document.querySelector(s);
 const main = $("main"),
   nav = $("nav"),
