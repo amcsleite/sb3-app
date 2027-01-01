@@ -1,3 +1,4 @@
+import { shared } from "./stations.mjs";
 const minute = 60000,
   day = 1440 * minute;
 export const id = (s) =>
@@ -43,9 +44,56 @@ export function refreshEntries(previous, fresh, now) {
     }),
   );
 }
+// One countdown per vehicle. Require an actual onward call at the second
+// boarding stop, as operators sometimes reuse line names as trip identifiers.
+function boardings(entries, now) {
+  const trips = new Map(),
+    result = [];
+  for (const e of entries) {
+    if (!(departure(e) > now - grace)) continue;
+    const k = JSON.stringify([e.operator, e.category, e.number, e.name, e.to]);
+    const list = trips.get(k) || [];
+    const call = {
+      at: departure(e),
+      name: e.stop.station?.name,
+      platform: e.stop.prognosis?.platform || e.stop.platform,
+    };
+    const same =
+      e.name &&
+      list.find((x) => {
+        const a = x.entry,
+          b = e;
+        if (id(a.stop.station) === id(b.stop.station)) return false;
+        const [first, last] =
+          Date.parse(a.stop.departure) < Date.parse(b.stop.departure)
+            ? [a, b]
+            : [b, a];
+        return first.passList?.some(
+          (p) =>
+            id(p.station) === id(last.stop.station) &&
+            p.departure &&
+            Date.parse(p.departure) === Date.parse(last.stop.departure),
+        );
+      });
+    if (same) {
+      same.calls.push(call);
+      same.calls.sort((a, b) => a.at - b.at);
+      if (call.at < departure(same.entry)) same.entry = e;
+    } else {
+      const item = { entry: e, calls: [call] };
+      list.push(item);
+      trips.set(k, list);
+      result.push(item);
+    }
+  }
+  return result;
+}
 export function group(entries, now) {
   const map = new Map();
-  for (const [index, e] of entries.entries()) {
+  for (const [index, { entry: e, calls }] of boardings(
+    entries,
+    now,
+  ).entries()) {
     const at = departure(e);
     if (!(at > now - grace)) continue;
     const stops = (e.passList || []).filter((p) => p.station);
@@ -68,6 +116,10 @@ export function group(entries, now) {
     // Don't transfer preferences across networks from an ambiguous grouped row.
     if (map.get(key).route !== route) map.get(key).route = null;
     map.get(key).rides.push({
+      calls,
+      train:
+        [0, 1, 2, 3, 4].includes(e.categoryCode) ||
+        /^(S|R|RE|IR|IC|ICE|EC|TGV|TER|RJX?|EN|NJ|PE)$/.test(e.category),
       at,
       to: e.to,
       stops,
@@ -122,7 +174,9 @@ export function rank(rows, origin, memory, now) {
   }
   for (const r of rows) {
     const targets = new Set(
-      r.rides.flatMap((x) => x.stops.map((p) => id(p.station))),
+      r.rides
+        .flatMap((x) => x.stops.map((p) => shared(id(p.station))))
+        .filter((k) => k !== origin),
     );
     let local = 0,
       familiar = 0;
@@ -186,12 +240,12 @@ export function infer(last, near, now) {
   for (const trip of last.trips)
     for (const [target, arrival] of trip.stops) {
       if (
-        near.includes(target) &&
+        near.includes(shared(target)) &&
         arrival > last.at &&
         now >= arrival - 2 * minute &&
         now <= arrival + 12 * minute
       )
-        matches.set(trip.key, { target, route: trip.route });
+        matches.set(trip.key, { target: shared(target), route: trip.route });
     }
   if (matches.size !== 1) return;
   const [[key, { target, route }]] = matches;

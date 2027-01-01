@@ -1,3 +1,11 @@
+import {
+  hub,
+  shared,
+  restore,
+  discover,
+  distinct,
+  shortcuts,
+} from "./stations.mjs";
 import { observe } from "./dwell.mjs";
 import {
   grace,
@@ -9,7 +17,7 @@ import {
   rank,
   snapshot,
   infer,
-} from "./board.mjs?v=5";
+} from "./board.mjs?v=7";
 const $ = (s) => document.querySelector(s);
 const main = $("main"),
   nav = $("nav"),
@@ -41,6 +49,37 @@ let entries = [],
   gps = 0,
   pages = 1,
   pending = read("pending", null);
+const complexes = read("complexes", []);
+restore(complexes);
+const usage = read("usage", []);
+function normalizeHistory() {
+  for (const m of memory) {
+    if (m.origin) m.origin = shared(m.origin);
+    if (m.target) m.target = shared(m.target);
+  }
+  if (dwell) dwell.stop = shared(dwell.stop);
+  if (pending) pending.origin = shared(pending.origin);
+}
+normalizeHistory();
+function learnStations(list) {
+  const found = discover(list);
+  if (found.length) {
+    complexes.push(...found);
+    save("complexes", complexes);
+    normalizeHistory();
+  }
+}
+function select(s) {
+  const key = id(s);
+  let item = usage.find((x) => x.id === key);
+  if (!item) {
+    item = { id: key, name: s.name, count: 0 };
+    usage.push(item);
+  }
+  item.count++;
+  item.at = Date.now();
+  save("usage", usage);
+}
 const hh = (t) =>
   new Date(t).toLocaleTimeString("en-GB", {
     hour: "2-digit",
@@ -72,7 +111,7 @@ function toggle(r) {
       key: r.key,
       route: r.route,
       at: Date.now(),
-      target: id(r.rides[0].stops.at(-1)?.station),
+      target: shared(id(r.rides[0].stops.at(-1)?.station)),
     });
   remember();
   main.scrollLeft = 0;
@@ -85,12 +124,22 @@ function dialog(title) {
 }
 function details(r) {
   dialog(r.line);
-  for (const x of r.rides)
-    add(
-      section,
-      "p",
-      hh(x.at) + " · " + x.to + (x.platform ? " · Pl. " + x.platform : ""),
-    );
+  for (const x of r.rides) {
+    const block = add(section, "div");
+    add(block, "strong", x.to);
+    for (const call of x.calls) {
+      add(
+        block,
+        "div",
+        hh(call.at) +
+          " · " +
+          (call.name || station.name) +
+          (call.platform
+            ? " · " + (x.train ? "Track " : "Platform ") + call.platform
+            : ""),
+      );
+    }
+  }
 }
 function page() {
   return Math.round(main.scrollLeft / main.clientWidth);
@@ -152,7 +201,7 @@ function render() {
   rows.forEach((r, n) => {
     if (n % count === 0) sheet = add(fragment, "article");
     const row = add(sheet, "div");
-    row.className = "row";
+    row.className = r.rides[0].train ? "row train" : "row";
     const star = add(row, "button", r.star ? "★" : "☆", () => toggle(r));
     star.className = "star";
     star.setAttribute("aria-pressed", r.star);
@@ -232,7 +281,7 @@ function poll(s, due = performance.now()) {
   const now = performance.now();
   const next = due + period * (1 + Math.floor(Math.max(0, now - due) / period));
   boardTimer = setTimeout(() => poll(station, next), next - now);
-  load(s);
+  load(hub(s));
 }
 async function load(s) {
   activeRequest?.abort();
@@ -251,24 +300,36 @@ async function load(s) {
   $("#station").textContent = s.name;
   if (!updated) $("#status").textContent = "Loading departures…";
   try {
-    const data = await api(
-      "stationboard",
-      {
-        id: s.id,
-        limit: 200,
-        datetime: feedStart(Date.now()),
-      },
-      controller.signal,
+    const members = s.members || [s.id],
+      datetime = feedStart(Date.now());
+    const boards = await Promise.allSettled(
+      members.map(async (member) => {
+        const data = await api(
+          "stationboard",
+          { id: member, limit: 200, datetime },
+          controller.signal,
+        );
+        if (!Array.isArray(data.stationboard)) throw Error();
+        return data.stationboard;
+      }),
     );
     if (req !== sequence) return;
-    if (!Array.isArray(data.stationboard)) throw Error();
-    entries = refreshEntries(entries, data.stationboard, Date.now());
+    const ok = boards.filter((b) => b.status === "fulfilled");
+    if (!ok.length) throw Error();
+    entries = refreshEntries(
+      entries,
+      ok.flatMap((b) => b.value),
+      Date.now(),
+    );
     updated = Date.now();
     save("last", station);
     render();
-    $("#status").textContent = rows.length
-      ? "Updated " + new Date(updated).toLocaleTimeString("en-GB")
-      : "No upcoming departures";
+    $("#status").textContent =
+      ok.length < members.length
+        ? "Partial board · retrying"
+        : rows.length
+          ? "Updated " + new Date(updated).toLocaleTimeString("en-GB")
+          : "No upcoming departures";
   } catch {
     if (req === sequence)
       $("#status").textContent = updated
@@ -297,16 +358,18 @@ function locate() {
         if (!auto || gps !== token) return;
         const near = stations.filter((s) => s.id);
         if (!near.length) return fail();
+        learnStations(near);
+        const nearest = hub(near[0]);
         const now = Date.now();
         const nearby = near
           .filter((s) => Number.isFinite(s.distance) && s.distance <= 200)
-          .map(id);
+          .map((s) => shared(id(s)));
         located = false;
         if (accuracy <= 150) {
           dwell = observe(dwell, nearby, now);
           save("dwell", dwell);
           if (dwell?.confirmed) {
-            located = dwell.stop === id(near[0]);
+            located = dwell.stop === id(nearest);
             if (
               !memory.some(
                 (m) =>
@@ -316,7 +379,12 @@ function locate() {
                     new Date(now).toDateString(),
               )
             ) {
-              memory.push({ visit: true, target: dwell.stop, at: now });
+              memory.push({
+                visit: true,
+                target: dwell.stop,
+                name: hub(near.find((s) => shared(id(s)) === dwell.stop))?.name,
+                at: now,
+              });
               remember();
             }
             // Use the first sighting for timetable matching, before the wait.
@@ -331,7 +399,7 @@ function locate() {
             }
           }
         }
-        if (!station || id(near[0]) !== id(station)) poll(near[0]);
+        if (!station || id(nearest) !== id(station)) poll(nearest);
       } catch {
         fail();
       }
@@ -353,22 +421,25 @@ $("#station").onclick = () => {
   const list = add(section, "div");
   function results(stations) {
     list.replaceChildren();
-    for (const s of stations.filter((s) => s.id))
+    learnStations(stations);
+    for (const s of distinct(stations))
       add(list, "button", s.name, () => {
         auto = false;
         located = false;
         gps++;
         modal.close();
+        select(s);
         poll(s);
       });
   }
-  const presets = [
+  const presets = shortcuts(usage, memory, [
+    ...(station ? [station] : []),
     fallback,
     { id: "8501008", name: "Genève" },
     { id: "8507000", name: "Bern" },
     { id: "8500010", name: "Basel SBB" },
     { id: "8501120", name: "Lausanne" },
-  ];
+  ]);
   results(presets);
   let timer;
   input.oninput = () => {
@@ -383,7 +454,8 @@ $("#station").onclick = () => {
           if (!list.children.length) list.textContent = "No stations found";
         }
       } catch {
-        list.textContent = "Search unavailable";
+        if (input.value.trim() === query)
+          list.textContent = "Search unavailable";
       }
     }, 300);
   };

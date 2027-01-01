@@ -359,3 +359,23 @@ b[data-tpg="271"] {
   background: #ffdc00;
   color: #000;
 }
+.row.train {
+  background: #fff8d8;
+}
+section > div > button {
+  display: block;
+  width: 100%;
+  padding: 12px 4px;
+  text-align: left;
+  border-bottom: 1px solid #dde4eb;
+}
+section > div > div {
+  margin-top: 4px;
+  font-size: 0.9em;
+}
+dialog form {
+  position: sticky;
+  top: -1em;
+  background: white;
+  z-index: 1;
+}
