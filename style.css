@@ -96,7 +96,7 @@ article {
 }
 .star[aria-pressed="true"]::before {
   height: 80%;
-  background: #ca6800;
+  background: #e00000;
 }
 .info {
   display: flex;
